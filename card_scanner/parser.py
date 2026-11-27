@@ -58,7 +58,7 @@ class CardParser:
 
             # 2. Labeled email fallback (e.g. 'Email: user@domain.com')
             label_match = re.search(
-                r"(?:Email|E-mail|Mail|Emait)\s*[:\-]?\s*([A-Za-z0-9._%+-]+@[A-Za-z0-9_.-]+)",
+                r"\b(?:Email|E-mail|Mail|Emait)\s*[:\-]\s*([A-Za-z0-9._%+-]+@[A-Za-z0-9_.-]+)",
                 line,
                 re.IGNORECASE,
             )
@@ -90,9 +90,9 @@ class CardParser:
             # Strip emails from line first to prevent extracting email domain as a website
             temp_line = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", " ", line)
 
-            # Check for explicit website label (e.g. Website: or Web: or URL:)
+            # Check for explicit website label (require word boundary & delimiter so 'websitename.com' isn't split at 'site')
             label_match = re.search(
-                r"(?:Website|Web|URL|Site)\s*[:\-]?\s*([^\s,;]+)", temp_line, re.IGNORECASE
+                r"\b(?:Website|Web|URL|Site)\s*[:\-]\s*([^\s,;]+)", temp_line, re.IGNORECASE
             )
             if label_match:
                 cand = label_match.group(1).strip(".,;:()<>[]\"' ")
@@ -162,22 +162,32 @@ class CardParser:
         return phones
 
     @staticmethod
-    def guess_name(lines: list[str], used_lines: set, found_emails: list[str]) -> str:
+    def guess_name(
+        lines: list[str],
+        used_lines: set,
+        found_emails: list[str],
+        designation: str = "",
+    ) -> str:
         """
-        Guesses Name as the first leftover line with 2 to 4 words.
+        Guesses Name as the first leftover line with 2 to 4 words, with a
+        1-word fallback when OCR joins first and last name (e.g. 'JHONMICHAL').
 
-        Less strict than the old version:
         * Allows titles (Dr., Mr., Mrs., Ms., Shri.) and initials (J., K.).
         * Allows hyphenated names.
-        * Skips lines containing digits only when they look like phone/address noise.
+        * Skips URLs, emails, noise headers, and company/address lines.
         """
         noise_words = {
             "phone", "mobile", "email", "website", "address", "fax", "tel", "mob",
             "office", "branch", "head", "visit", "www", "http", "https", "card",
-            "call", "contact", "scan", "gstin", "pan", "cin", "iso",
+            "call", "contact", "scan", "gstin", "pan", "cin", "iso", "registered",
+            "factory", "corporate", "studio", "art", "visual", "services", "solutions",
+            "welcome", "thank", "thanks", "india",
         }
 
-        for line in lines:
+        candidates_multi = []
+        candidates_single = []
+
+        for idx, line in enumerate(lines):
             if line in used_lines:
                 continue
 
@@ -199,13 +209,39 @@ class CardParser:
                 is_valid = True
                 for w in words:
                     stripped = w.rstrip(".").replace("-", "").replace("'", "")
-                    # Allow initials like "J." but not digits mixed into a word
                     if not stripped.isalpha() or stripped.lower() in noise_words:
                         is_valid = False
                         break
 
                 if is_valid and 4 <= len(clean) <= 45:
-                    return clean
+                    candidates_multi.append((idx, clean))
+
+            elif len(words) == 1:
+                stripped = words[0].rstrip(".").replace("-", "").replace("'", "")
+                if (
+                    stripped.isalpha()
+                    and 5 <= len(stripped) <= 30
+                    and stripped.lower() not in noise_words
+                ):
+                    candidates_single.append((idx, clean))
+
+        # Prefer a multi-word name; if designation line is known, prioritize the
+        # candidate immediately preceding the designation line.
+        desig_idx = lines.index(designation) if designation and designation in lines else -1
+
+        if candidates_multi:
+            if desig_idx > 0:
+                for idx, val in candidates_multi:
+                    if idx == desig_idx - 1:
+                        return val
+            return candidates_multi[0][1]
+
+        if candidates_single:
+            if desig_idx > 0:
+                for idx, val in candidates_single:
+                    if idx == desig_idx - 1:
+                        return val
+            return candidates_single[0][1]
 
         return ""
 
@@ -344,7 +380,7 @@ class CardParser:
         for part in address.split(", "):
             used_lines.add(part)
 
-        name = cls.guess_name(lines, used_lines, emails)
+        name = cls.guess_name(lines, used_lines, emails, designation=designation)
 
         return {
             "name": name,

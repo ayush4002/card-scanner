@@ -5,6 +5,7 @@ Pairs multi-sided cards and scans an entire folder into Excel.
 
 import os
 import re
+import queue
 import threading
 import datetime
 from pathlib import Path
@@ -104,20 +105,44 @@ class BatchDialog(ctk.CTkToplevel):
         self.btn_cancel.configure(state="disabled", text="Stopping...")
 
     def _start_thread(self):
+        self._msg_queue: queue.Queue = queue.Queue()
         thread = threading.Thread(target=self._worker_thread, daemon=True)
         thread.start()
+        self.after(50, self._poll_queue)
+
+    def _poll_queue(self):
+        """Drains worker progress messages safely on the Tk main thread."""
+        done = False
+        while True:
+            try:
+                msg = self._msg_queue.get_nowait()
+            except queue.Empty:
+                break
+            kind = msg[0]
+            if kind == "log":
+                self._log(msg[1])
+            elif kind == "status":
+                self.status_lbl.configure(text=msg[1])
+            elif kind == "progress":
+                self.progress_bar.set(msg[1])
+            elif kind == "done":
+                self._on_finish()
+                done = True
+                break
+        if not done and self.winfo_exists():
+            self.after(50, self._poll_queue)
 
     def _worker_thread(self):
         total = len(self.card_pairs)
         for i, card in enumerate(self.card_pairs, 1):
             if not self.is_running:
-                self.after(0, self._log, "\n⚠️ Processing stopped by user.\n")
+                self._msg_queue.put(("log", "\n⚠️ Processing stopped by user.\n"))
                 break
 
             f_name = os.path.basename(card["front"])
             b_name = os.path.basename(card["back"]) if card["back"] else "None"
-            self.after(0, self._log, f"[{i}/{total}] Scanning: {f_name} (Back: {b_name})...")
-            self.after(0, self.status_lbl.configure, {"text": f"Processing card {i} of {total}..."})
+            self._msg_queue.put(("log", f"[{i}/{total}] Scanning: {f_name} (Back: {b_name})..."))
+            self._msg_queue.put(("status", f"Processing card {i} of {total}..."))
 
             try:
                 raw_text, lines, detections = OCREngine.extract_full_text(card["front"], card["back"])
@@ -141,16 +166,16 @@ class BatchDialog(ctk.CTkToplevel):
                 ExcelManager.save_card(record)
                 self.saved_count += 1
                 desc = parsed.get("name") or parsed.get("company") or "Card"
-                self.after(0, self._log, f"   ✓ Saved: {desc}\n")
+                self._msg_queue.put(("log", f"   ✓ Saved: {desc}\n"))
 
             except Exception as ex:
-                self.after(0, self._log, f"   ❌ Error: {ex}\n")
+                self._msg_queue.put(("log", f"   ❌ Error: {ex}\n"))
 
             # Update progress
             progress_frac = float(i) / float(total) if total > 0 else 1.0
-            self.after(0, self.progress_bar.set, progress_frac)
+            self._msg_queue.put(("progress", progress_frac))
 
-        self.after(0, self._on_finish)
+        self._msg_queue.put(("done",))
 
     def _log(self, text: str):
         self.log_box.insert(tk.END, text + "\n")

@@ -24,13 +24,13 @@ class OCREngine:
         return cls._engine_instance
 
     @staticmethod
-    def preprocess_image(image_path: str) -> Image.Image:
+    def preprocess_image(image_path: str, upscale: bool = True) -> Image.Image:
         """
         Preprocesses a business card image for optimal OCR:
         1. Fix EXIF orientation (mobile phone camera pictures).
         2. Convert to RGB.
-        3. Upscale small cards to ~2000px on the longest dimension (LANCZOS).
-        4. Apply autocontrast for maximum character clarity.
+        3. Downscale very large photos (> 2200px) to keep inference crisp and fast.
+        4. Optionally upscale smaller clean cards to ~2000px (LANCZOS).
         """
         if not os.path.isfile(image_path):
             raise FileNotFoundError(f"Image not found: {image_path}")
@@ -46,21 +46,19 @@ class OCREngine:
         # 2. Ensure RGB
         img = img.convert("RGB")
 
-        # 3. Upscale small cards
         w, h = img.size
         max_dim = max(w, h)
-        if 0 < max_dim < OCR_TARGET_MAX_DIM:
+        resample = getattr(Image, "Resampling", Image).LANCZOS
+
+        # 3. Downscale huge camera images so OCR runs fast and accurately
+        if max_dim > 2200:
+            scale = 2200.0 / float(max_dim)
+            img = img.resize((int(round(w * scale)), int(round(h * scale))), resample=resample)
+        elif upscale and 0 < max_dim < OCR_TARGET_MAX_DIM:
             scale = OCR_TARGET_MAX_DIM / float(max_dim)
             new_w = int(round(w * scale))
             new_h = int(round(h * scale))
-            resample = getattr(Image, "Resampling", Image).LANCZOS
             img = img.resize((new_w, new_h), resample=resample)
-
-        # 4. Autocontrast
-        try:
-            img = ImageOps.autocontrast(img, cutoff=1)
-        except Exception:
-            pass
 
         return img
 
@@ -69,6 +67,7 @@ class OCREngine:
         """
         Cleans and splits OCR text:
         - Inserts spaces in CamelCase tokens (e.g. 'VikramSinghania' -> 'Vikram Singhania').
+        - Splits honorific titles attached to names (e.g. 'Dr.Priya' -> 'Dr. Priya').
         - Adds space after colons in labels (e.g. 'Email:test@' -> 'Email: test@').
         - Adds spaces around ampersands ('&').
         """
@@ -80,8 +79,8 @@ class OCREngine:
         if not re.search(r"https?://|www\.|@|\.[a-z]{2,}\b", line):
             # Split CamelCase words
             line = re.sub(r"([a-z])([A-Z])", r"\1 \2", line)
-            # Split letters after periods (e.g. 'Dr.Priya' -> 'Dr. Priya')
-            line = re.sub(r"(\.[a-zA-Z])([A-Z])", r"\1 \2", line)
+            # Split honorific titles (e.g. 'Dr.Priya', 'Dr.J.K.', 'Mr.Oliver')
+            line = re.sub(r"\b(Dr|Mr|Mrs|Ms|Er|Ar|Prof|Shri)\.([A-Z])", r"\1. \2", line)
 
         # Add space after colons in labels
         if not re.search(r"https?://", line):
@@ -94,23 +93,52 @@ class OCREngine:
         line = re.sub(r"\s+", " ", line).strip()
         return line
 
+    @staticmethod
+    def _score_results(results: list) -> tuple[float, float]:
+        """Scores an OCR pass using mean confidence and word spacing richness."""
+        if not results:
+            return 0.0, 0.0
+        scores = [float(sc) for _, _, sc in results]
+        mean_conf = sum(scores) / len(scores)
+        spaces = sum(t.count(" ") for _, t, _ in results)
+        # Prefer sharper confidence while rewarding separated words over glued tokens
+        composite = mean_conf + 0.004 * min(spaces, 25)
+        return composite, mean_conf
+
     @classmethod
     def recognize_image(cls, image_path: str) -> list[dict]:
         """
-        Runs RapidOCR on an image file.
+        Runs RapidOCR on an image file using adaptive resolution selection:
+        compares native resolution vs upscaled resolution and picks the sharpest
+        result so both compressed low-res JPEGs and crisp PNGs extract cleanly.
         Returns sorted list of detections: [{"text": str, "score": float, "box": list, "y": float, "x": float}]
         """
-        pil_img = cls.preprocess_image(image_path)
-        img_np = np.array(pil_img)
-
         engine = cls.get_engine()
-        results, _ = engine(img_np)
 
-        if not results:
+        native_img = cls.preprocess_image(image_path, upscale=False)
+        res_native, _ = engine(np.array(native_img))
+        res_native = res_native or []
+
+        best_results = res_native
+        max_dim = max(native_img.size)
+        if 0 < max_dim < OCR_TARGET_MAX_DIM:
+            up_img = cls.preprocess_image(image_path, upscale=True)
+            res_up, _ = engine(np.array(up_img))
+            res_up = res_up or []
+
+            comp_nat, mean_nat = cls._score_results(res_native)
+            comp_up, mean_up = cls._score_results(res_up)
+
+            # Only choose upscaled output if it improves composite quality AND
+            # does not significantly degrade character confidence (e.g. JPEG ringing).
+            if comp_up > comp_nat and mean_up >= mean_nat - 0.015:
+                best_results = res_up
+
+        if not best_results:
             return []
 
         detections = []
-        for box, raw_text, score in results:
+        for box, raw_text, score in best_results:
             cleaned = cls.normalize_ocr_line(raw_text)
             if not cleaned:
                 continue

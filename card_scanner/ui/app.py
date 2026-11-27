@@ -5,6 +5,7 @@ Provides a clean, modern, native look and feel on Windows and macOS.
 
 import os
 import sys
+import queue
 import datetime
 import threading
 import subprocess
@@ -35,6 +36,7 @@ class CardScannerApp(ctk.CTk):
 
         self.settings = SettingsManager()
         self.saved_this_session = 0
+        self._ocr_queue: queue.Queue = queue.Queue()
 
         # Window configuration
         self.title(f"{APP_NAME} v{APP_VERSION}")
@@ -286,25 +288,27 @@ class CardScannerApp(ctk.CTk):
         form_col = ctk.CTkFrame(content_row, fg_color="transparent")
         form_col.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
 
+        self.field_entries = {}
         form_items = [
-            ("Name:", self.name_var, "Full Name"),
-            ("Designation:", self.desig_var, "Role or Job Title"),
-            ("Company:", self.comp_var, "Company or Firm Name"),
-            ("Phone(s):", self.phones_var, "Mobile / Landline Numbers"),
-            ("Email(s):", self.emails_var, "Email Addresses"),
-            ("Website:", self.web_var, "Website URL"),
-            ("Address:", self.addr_var, "Postal Address / City / PIN"),
+            ("name", "Name:", self.name_var),
+            ("designation", "Designation:", self.desig_var),
+            ("company", "Company:", self.comp_var),
+            ("phones", "Phone(s):", self.phones_var),
+            ("emails", "Email(s):", self.emails_var),
+            ("website", "Website:", self.web_var),
+            ("address", "Address:", self.addr_var),
         ]
 
-        for label_text, var, placeholder in form_items:
+        for field_key, label_text, var in form_items:
             row = ctk.CTkFrame(form_col, fg_color="transparent")
             row.pack(fill=tk.X, pady=3)
 
             lbl = ctk.CTkLabel(row, text=label_text, width=95, anchor="e", font=ctk.CTkFont(weight="bold"))
             lbl.pack(side=tk.LEFT, padx=(0, 8))
 
-            ent = ctk.CTkEntry(row, textvariable=var, placeholder_text=placeholder)
+            ent = ctk.CTkEntry(row, textvariable=var)
             ent.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self.field_entries[field_key] = ent
 
         # Raw Text Column
         raw_col = ctk.CTkFrame(content_row, width=320)
@@ -558,29 +562,67 @@ class CardScannerApp(ctk.CTk):
         self.progress_bar.start()
         self.set_status("Running 100% offline OCR extraction...")
 
+        # Drain any stale messages before starting
+        while not self._ocr_queue.empty():
+            try:
+                self._ocr_queue.get_nowait()
+            except queue.Empty:
+                break
+
         thread = threading.Thread(
             target=self._run_ocr_thread,
             args=(front_path, back_path if is_two_sided else None),
             daemon=True
         )
         thread.start()
+        self.after(50, self._poll_ocr_queue)
 
     def _run_ocr_thread(self, front_path: str, back_path: str = None):
         try:
             raw_text, lines, detections = OCREngine.extract_full_text(front_path, back_path)
             parsed = CardParser.parse(raw_text, lines, detections)
-            self.after(0, self._on_extraction_success, parsed, raw_text)
+            self._ocr_queue.put(("ok", parsed, raw_text))
         except Exception as ex:
-            self.after(0, self._on_extraction_error, str(ex))
+            self._ocr_queue.put(("err", str(ex)))
+
+    def _poll_ocr_queue(self):
+        """Polls background OCR results safely on the Tk main thread."""
+        try:
+            msg = self._ocr_queue.get_nowait()
+        except queue.Empty:
+            self.after(50, self._poll_ocr_queue)
+            return
+
+        if msg[0] == "ok":
+            self._on_extraction_success(msg[1], msg[2])
+        else:
+            self._on_extraction_error(msg[1])
 
     def _on_extraction_success(self, parsed: dict, raw_text: str):
-        self.name_var.set(parsed.get("name", ""))
-        self.desig_var.set(parsed.get("designation", ""))
-        self.comp_var.set(parsed.get("company", ""))
-        self.phones_var.set(parsed.get("phones", ""))
-        self.emails_var.set(parsed.get("emails", ""))
-        self.web_var.set(parsed.get("website", ""))
-        self.addr_var.set(parsed.get("address", ""))
+        field_values = {
+            "name": parsed.get("name", ""),
+            "designation": parsed.get("designation", ""),
+            "company": parsed.get("company", ""),
+            "phones": parsed.get("phones", ""),
+            "emails": parsed.get("emails", ""),
+            "website": parsed.get("website", ""),
+            "address": parsed.get("address", ""),
+        }
+        var_map = {
+            "name": self.name_var,
+            "designation": self.desig_var,
+            "company": self.comp_var,
+            "phones": self.phones_var,
+            "emails": self.emails_var,
+            "website": self.web_var,
+            "address": self.addr_var,
+        }
+        for key, val in field_values.items():
+            var_map[key].set(val)
+            ent = self.field_entries.get(key)
+            if ent is not None and ent.get() != val:
+                ent.delete(0, tk.END)
+                ent.insert(0, val)
 
         self.raw_text_box.delete("1.0", tk.END)
         self.raw_text_box.insert(tk.END, raw_text)
@@ -589,6 +631,7 @@ class CardScannerApp(ctk.CTk):
         self.progress_bar.pack_forget()
         self.btn_extract.configure(state="normal", text="🔍  Extract Card Data (Run OCR)")
         self.set_status("Card data extracted! Review and adjust any fields before saving.")
+        self.update_idletasks()
 
     def _on_extraction_error(self, err_msg: str):
         self.progress_bar.stop()

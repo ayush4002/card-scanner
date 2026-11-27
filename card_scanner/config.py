@@ -29,19 +29,25 @@ EXCEL_COLUMNS = [
 
 # Keywords for Designation detection
 DESIGNATION_KEYWORDS = [
-    "managing director", "director", "executive director", "founder", "co-founder",
-    "cofounder", "chief executive officer", "ceo", "chief technology officer",
-    "cto", "chief financial officer", "cfo", "chief operating officer", "coo",
+    "managing director", "executive director", "creative director", "art director",
+    "director", "founder & ceo", "ceo & founder", "co-founder", "cofounder", "founder",
+    "chief executive officer", "ceo", "chief technology officer", "cto",
+    "chief financial officer", "cfo", "chief operating officer", "coo",
     "chief marketing officer", "cmo", "president", "vice president", "vp",
-    "general manager", "gm", "assistant manager", "manager", "senior manager",
-    "project manager", "product manager", "partner", "senior partner",
-    "proprietor", "owner", "principal", "head of", "head", "lead", "team lead",
-    "lead developer", "senior developer", "software engineer", "engineer",
-    "architect", "consultant", "senior consultant", "advisor", "senior advisor",
-    "specialist", "analyst", "business analyst", "officer", "associate",
-    "executive", "sales executive", "marketing executive", "coordinator",
+    "general manager", "gm", "assistant manager", "project manager", "product manager",
+    "senior manager", "manager", "senior partner", "partner", "proprietor", "owner",
+    "principal", "head of", "head", "team lead", "lead developer", "lead",
+    "senior developer", "software developer", "web developer", "full stack developer",
+    "developer", "programmer", "software engineer", "engineer", "architect",
+    "graphic designer", "ui/ux designer", "ux designer", "ui designer", "web designer",
+    "product designer", "interior designer", "fashion designer", "designer",
+    "illustrator", "photographer", "videographer", "video editor", "editor",
+    "senior consultant", "consultant", "senior advisor", "advisor",
+    "specialist", "business analyst", "analyst", "officer", "associate",
+    "sales executive", "marketing executive", "executive", "coordinator",
     "administrator", "representative", "agent", "advocate", "chartered accountant",
-    "ca", "doctor", "dr.", "physician", "surgeon", "professor", "lecturer"
+    "accountant", "auditor", "lawyer", "attorney", "ca", "doctor", "physician",
+    "surgeon", "professor", "lecturer", "trainer", "instructor", "freelancer"
 ]
 
 # Keywords for Company detection
@@ -65,7 +71,8 @@ ADDRESS_KEYWORDS = [
     "plot", "plot no", "shop", "shop no", "office", "office no", "booth",
     "flat", "building", "bldg", "bldg.", "bhawan", "tower", "complex",
     "plaza", "arcade", "enclave", "colony", "phase", "block", "street",
-    "st", "st.", "lane", "gali", "marg", "bazaar", "bazar", "mandi",
+    "st", "st.", "avenue", "ave", "ave.", "boulevard", "blvd", "suite",
+    "ste", "lane", "gali", "marg", "bazaar", "bazar", "mandi",
     "industrial area", "ind. area", "riico", "midc", "gidc", "sidco", "sez",
     "opp", "opp.", "opposite", "near", "nr.", "behind", "beside",
     "next to", "above", "landmark", "jaipur", "delhi", "new delhi", "mumbai",
@@ -74,5 +81,5 @@ ADDRESS_KEYWORDS = [
     "chandigarh", "lucknow", "kanpur", "indore", "bhopal", "surat", "vadodara",
     "nagpur", "patna", "ranchi", "rajasthan", "maharashtra", "gujarat",
     "karnataka", "tamil nadu", "uttar pradesh", "haryana", "punjab", "india",
-    "pin", "pin:", "pincode", "zip", "zipcode"
+    "pin", "pin:", "pincode", "zip", "zipcode", "zip code", "postal"
 ]
