@@ -18,6 +18,7 @@ pip-delete-this-directory.txt
 build/
 dist/
 *.spec
+!packaging/card_scanner.spec
 *.exe
 *.app
 *.dmg
