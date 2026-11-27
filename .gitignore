@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+.Python
+env/
+venv/
+.venv/
+pip-log.txt
+pip-delete-this-directory.txt
+.tox/
+.coverage
+*.cover
+*.log
+
+# PyInstaller / build artifacts
+build/
+dist/
+*.spec
+*.exe
+*.app
+*.dmg
+*.zip
+
+# Virtual environment
+venv/
+.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Application data
+business_cards.xlsx
+settings.json
+
+# Installers (large binaries - release via GitHub Releases)
+Card_Scanner_Installers/
+
+# Test scripts and outputs
+test_cards/
+extraction_report.json
+test_crisil.py
+run_extraction_test.py
+
+# Sample generated images (test fixtures - keep these)
+!samples/*.png

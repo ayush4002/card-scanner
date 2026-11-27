@@ -1,0 +1,132 @@
+name: Build and Package Cross-Platform Desktop App
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ============================================================================
+  # 1. WINDOWS BUILD (CardScannerSetup.exe)
+  # ============================================================================
+  build-windows:
+    name: Build Windows Installer (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate App Icons
+        run: python generate_icons.py
+
+      - name: Build with PyInstaller (--onedir)
+        run: pyinstaller --clean -y packaging/card_scanner.spec
+
+      - name: Compile Windows Installer with Inno Setup
+        uses: Minionguyjpro/Inno-Setup-Action@v1.2.2
+        with:
+          path: packaging/installer.iss
+
+      - name: Upload Windows Setup Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardScannerSetup-Windows
+          path: dist/CardScannerSetup.exe
+          if-no-files-found: error
+
+  # ============================================================================
+  # 2. MACOS BUILD (Card-Scanner-macOS.dmg)
+  # ============================================================================
+  build-macos:
+    name: Build macOS DMG (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        # macos-latest is Apple Silicon (arm64); macos-13 is Intel (x86_64)
+        os: [ macos-13, macos-latest ]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip3 install -r requirements.txt
+
+      - name: Generate App Icons
+        run: python3 generate_icons.py
+
+      - name: Make Build Script Executable
+        run: chmod +x packaging/build_mac_dmg.sh
+
+      - name: Build App & DMG
+        run: ./packaging/build_mac_dmg.sh
+
+      - name: Determine Architecture Name
+        id: arch
+        run: |
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            echo "name=arm64" >> $GITHUB_OUTPUT
+            mv dist/Card-Scanner-macOS.dmg dist/Card-Scanner-macOS-arm64.dmg
+          else
+            echo "name=intel" >> $GITHUB_OUTPUT
+            mv dist/Card-Scanner-macOS.dmg dist/Card-Scanner-macOS-intel.dmg
+          fi
+
+      - name: Upload macOS DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardScanner-macOS-${{ steps.arch.outputs.name }}
+          path: dist/Card-Scanner-macOS-*.dmg
+          if-no-files-found: error
+
+  # ============================================================================
+  # 3. GITHUB RELEASE (Triggered on git tags)
+  # ============================================================================
+  release:
+    name: Publish GitHub Release
+    needs: [ build-windows, build-macos ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/CardScannerSetup-Windows/CardScannerSetup.exe
+            release-assets/CardScanner-macOS-arm64/Card-Scanner-macOS-arm64.dmg
+            release-assets/CardScanner-macOS-intel/Card-Scanner-macOS-intel.dmg
+          generate_release_notes: true
+          draft: false
+          prerelease: false
